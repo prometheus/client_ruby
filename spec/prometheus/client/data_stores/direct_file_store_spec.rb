@@ -99,6 +99,30 @@ describe Prometheus::Client::DataStores::DirectFileStore do
     end
   end
 
+  context "when a metric file is deleted while collecting" do
+    it "skips the deleted file and returns the values from the remaining ones" do
+      allow(Process).to receive(:pid).and_return(12345)
+      metric_store1 = subject.for_metric(:metric_name, metric_type: :counter)
+      metric_store1.set(labels: { foo: "bar" }, val: 1)
+
+      allow(Process).to receive(:pid).and_return(23456)
+      metric_store2 = subject.for_metric(:metric_name, metric_type: :counter)
+      metric_store2.set(labels: { foo: "baz" }, val: 2)
+
+      # Simulate a cleanup process removing a dead worker's file after `Dir.glob` has
+      # listed it, but before we open it. The order is pinned so that another file is
+      # opened and closed before the missing one is reached.
+      deleted_file = "/tmp/prometheus_test/metric_metric_name___23456.bin"
+      allow(Dir).to receive(:glob).and_wrap_original do |original_method, *args|
+        files = original_method.call(*args).sort
+        File.delete(deleted_file) if File.exist?(deleted_file)
+        files
+      end
+
+      expect(metric_store2.all_values).to eq({ foo: "bar" } => 1.0)
+    end
+  end
+
   it "coalesces values irrespective of the order of labels" do
     metric_store1 = subject.for_metric(:metric_name, metric_type: :counter)
     metric_store1.increment(labels: { foo: "1", bar: "1" }, by: 1)
