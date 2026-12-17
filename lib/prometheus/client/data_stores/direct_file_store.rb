@@ -139,6 +139,11 @@ module Prometheus
 
                   stores_data[label_set] << [v, ts]
                 end
+              rescue Errno::ENOENT
+                # The file was removed (for example, by a process cleaning up after a
+                # dead worker) after `Dir.glob` listed it, but before we could open it.
+                # Its metrics are gone, so skip it instead of failing the whole collection.
+                next
               ensure
                 store.close if store
               end
